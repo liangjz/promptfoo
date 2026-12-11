@@ -18,6 +18,8 @@ import { Input } from '@app/components/ui/input';
 import { Label } from '@app/components/ui/label';
 import { cn } from '@app/lib/utils';
 import { useStore } from '@app/stores/evalConfig';
+import CustomProviderManager from './CustomProviderManager';
+import type { ProviderOptions } from '@promptfoo/types';
 
 interface EnvSectionProps {
   title: string;
@@ -66,9 +68,29 @@ const ConfigureEnvButton = () => {
   const defaultEnv = config.env || {};
   const [dialogOpen, setDialogOpen] = useState(false);
   const [env, setEnv] = useState<Record<string, string>>(defaultEnv as Record<string, string>);
+  const [customProviders, setCustomProviders] = useState<ProviderOptions[]>(() => {
+    const existing = Array.isArray(config.providers) ? config.providers : [];
+    return existing.filter(
+      (p): p is ProviderOptions =>
+        typeof p === 'object' &&
+        p !== null &&
+        typeof p.id === 'string' &&
+        p.id.startsWith('openai:chat:'),
+    );
+  });
 
   const handleOpen = () => {
     setEnv(defaultEnv as Record<string, string>);
+    const existing = Array.isArray(config.providers) ? config.providers : [];
+    setCustomProviders(
+      existing.filter(
+        (p): p is ProviderOptions =>
+          typeof p === 'object' &&
+          p !== null &&
+          typeof p.id === 'string' &&
+          p.id.startsWith('openai:chat:'),
+      ),
+    );
     setDialogOpen(true);
   };
 
@@ -77,7 +99,19 @@ const ConfigureEnvButton = () => {
   };
 
   const handleSave = () => {
-    updateConfig({ env });
+    // Merge saved custom providers back into config.providers, keeping any
+    // non-custom (e.g. http, script) providers the user added elsewhere.
+    const existing = Array.isArray(config.providers) ? config.providers : [];
+    const nonCustom = existing.filter(
+      (p) =>
+        !(
+          typeof p === 'object' &&
+          p !== null &&
+          typeof (p as ProviderOptions).id === 'string' &&
+          (p as ProviderOptions).id!.startsWith('openai:chat:')
+        ),
+    );
+    updateConfig({ env, providers: [...nonCustom, ...customProviders] });
     handleClose();
   };
 
@@ -102,6 +136,10 @@ const ConfigureEnvButton = () => {
             data-testid="configure-env-dialog-scroll-body"
             className="min-h-0 flex-1 overflow-y-auto py-4"
           >
+            <div className="mb-4 border border-border rounded-lg p-4">
+              <CustomProviderManager providers={customProviders} onChange={setCustomProviders} />
+            </div>
+
             <div className="border border-border rounded-lg overflow-hidden">
               <EnvSection title="OpenAI" defaultOpen>
                 <EnvField

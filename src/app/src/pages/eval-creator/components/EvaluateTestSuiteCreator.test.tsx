@@ -80,6 +80,12 @@ vi.mock('@app/utils/api', () => ({
   ),
 }));
 
+// The history dialog depends on the saved-evaluations store; stub it so it
+// renders nothing during these creator-focused tests.
+vi.mock('./EvalHistoryDialog', () => ({
+  EvalHistoryDialog: vi.fn(() => null),
+}));
+
 describe('EvaluateTestSuiteCreator', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -512,7 +518,7 @@ describe('EvaluateTestSuiteCreator', () => {
     expect(testCasesSection).toHaveTextContent('Vars: nestedVar, complete, validVar');
   });
 
-  it('should gracefully handle a missing hasCustomConfig property in the /providers/config-status response', async () => {
+  it('should always render the ConfigureEnvButton regardless of server config-status', async () => {
     vi.mocked(callApi).mockResolvedValue({
       ok: true,
       json: async () => ({}),
@@ -520,14 +526,9 @@ describe('EvaluateTestSuiteCreator', () => {
 
     render(<EvaluateTestSuiteCreator />);
 
-    await waitFor(() => {
-      expect(callApi).toHaveBeenCalledWith('/providers/config-status');
-    });
-
-    expect(showToastMock).not.toHaveBeenCalled();
-
-    const configureEnvButton = screen.getByTestId('mock-configure-env-button');
+    const configureEnvButton = await screen.findByTestId('mock-configure-env-button');
     expect(configureEnvButton).toBeInTheDocument();
+    expect(showToastMock).not.toHaveBeenCalled();
   });
 
   it('should show the ConfigureEnvButton when the server responds with { hasCustomConfig: false }', async () => {

@@ -93,6 +93,70 @@ providersRouter.post('/test', async (req: Request, res: Response): Promise<void>
   }
 });
 
+providersRouter.post('/models', async (req: Request, res: Response): Promise<void> => {
+  const bodyResult = ProviderSchemas.ListModels.Request.safeParse(req.body);
+  if (!bodyResult.success) {
+    res.status(400).json({ error: z.prettifyError(bodyResult.error) });
+    return;
+  }
+
+  const { baseUrl, apiKey, headers } = bodyResult.data;
+
+  // Normalize to .../v1/models. Callers may pass a base URL with or without a
+  // trailing /v1, and may already include /models.
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  const modelsUrl = /\/models$/.test(trimmed)
+    ? trimmed
+    : /\/v\d+$/.test(trimmed)
+      ? `${trimmed}/models`
+      : `${trimmed}/v1/models`;
+
+  try {
+    const response = await fetchWithProxy(modelsUrl, {
+      method: 'GET',
+      headers: {
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+        ...(headers ?? {}),
+      },
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      res.status(200).json(
+        ProviderSchemas.ListModels.Response.parse({
+          success: false,
+          models: [],
+          error: errorText || `HTTP ${response.status}`,
+          status: response.status,
+        }),
+      );
+      return;
+    }
+
+    const body = await response.json();
+    const models: string[] = Array.isArray(body?.data)
+      ? body.data
+          .map((item: { id?: unknown }) => (typeof item?.id === 'string' ? item.id : undefined))
+          .filter((id: string | undefined): id is string => Boolean(id))
+      : [];
+
+    res.status(200).json(
+      ProviderSchemas.ListModels.Response.parse({
+        success: true,
+        models: models.sort(),
+      }),
+    );
+  } catch (error) {
+    res.status(200).json(
+      ProviderSchemas.ListModels.Response.parse({
+        success: false,
+        models: [],
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
+});
+
 providersRouter.post(
   '/discover',
   async (

@@ -11,15 +11,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@app/components/ui/dialog';
+import { Input } from '@app/components/ui/input';
+import { Label } from '@app/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@app/components/ui/tabs';
 import { useToast } from '@app/hooks/useToast';
 import { cn } from '@app/lib/utils';
 import { useStore } from '@app/stores/evalConfig';
-import { callApi } from '@app/utils/api';
+import { useSavedEvaluations } from '@app/stores/savedEvaluations';
 import { loadYaml } from '@promptfoo/util/yamlLoad';
-import { Check, Upload } from 'lucide-react';
+import { Check, History, Save, Upload } from 'lucide-react';
 import { ErrorBoundary } from 'react-error-boundary';
 import ConfigureEnvButton from './ConfigureEnvButton';
+import { EvalHistoryDialog } from './EvalHistoryDialog';
 import { InfoBox } from './InfoBox';
 import PromptsSection from './PromptsSection';
 import { ProvidersListSection } from './ProvidersListSection';
@@ -80,50 +83,75 @@ function ErrorFallback({
 const EvaluateTestSuiteCreator = () => {
   const { showToast } = useToast();
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
-  const [hasCustomConfig, setHasCustomConfig] = useState(false);
   const [activeStep, setActiveStep] = useState<SetupStepId>(1);
   const [editorTab, setEditorTab] = useState<EditorTab>('ui');
   const [resetKey, setResetKey] = useState(0);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
+  const [saveName, setSaveName] = useState('');
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
-  const { config, updateConfig, reset } = useStore();
+  const { config, updateConfig, setConfig, reset, savedEvaluationId, setSavedEvaluationId } =
+    useStore();
+  const { save: saveEvaluation, patch: patchSavedEvaluation } = useSavedEvaluations();
   const { providers = [], prompts = [] } = config;
+
+  const handleOpenSaveDialog = () => {
+    const existing = savedEvaluationId
+      ? useSavedEvaluations.getState().get(savedEvaluationId)
+      : undefined;
+    setSaveName(existing?.name ?? config.description ?? '');
+    setIsSaveDialogOpen(true);
+  };
+
+  const handleSaveEvaluation = () => {
+    const id = saveEvaluation(config, {
+      id: savedEvaluationId,
+      name: saveName,
+    });
+    setSavedEvaluationId(id);
+    setIsSaveDialogOpen(false);
+    showToast('Evaluation saved', 'success');
+  };
+
+  const handleLoadEvaluation = (id: string) => {
+    const saved = useSavedEvaluations.getState().get(id);
+    if (!saved) {
+      showToast('Saved evaluation not found', 'error');
+      return;
+    }
+    setConfig(structuredClone(saved.config));
+    setSavedEvaluationId(saved.id);
+    setResetKey((k) => k + 1);
+    setIsHistoryOpen(false);
+    showToast(`Loaded "${saved.name}"`, 'success');
+  };
+
+  const handleDeleteEvaluation = (id: string) => {
+    useSavedEvaluations.getState().remove(id);
+    if (savedEvaluationId === id) {
+      setSavedEvaluationId(undefined);
+    }
+  };
+
+  const handleStartNewEvaluation = () => {
+    reset();
+    setResetKey((k) => k + 1);
+    setIsHistoryOpen(false);
+  };
+
+  const handleRecordRun = (evalId: string) => {
+    // If a configured evaluation already exists, link the run to it. Otherwise stand
+    // up an Evaluation entry so the run is discoverable from History afterward.
+    const id = savedEvaluationId ?? saveEvaluation(config, { name: saveName });
+    setSavedEvaluationId(id);
+    patchSavedEvaluation(id, { lastEvalId: evalId });
+  };
 
   const normalizedProviders = React.useMemo(() => normalizeProviders(providers), [providers]);
 
   useEffect(() => {
     useStore.persist.rehydrate();
-  }, []);
-
-  // Fetch config status to determine if ConfigureEnvButton should be shown
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentional
-  useEffect(() => {
-    let isMounted = true;
-
-    const fetchConfigStatus = async () => {
-      try {
-        const response = await callApi('/providers/config-status');
-        if (response.ok) {
-          const data = await response.json();
-          if (isMounted) {
-            setHasCustomConfig(data.hasCustomConfig || false);
-          }
-        }
-      } catch (err) {
-        console.error('Failed to fetch provider config status:', err);
-        const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
-        showToast(`Failed to load configuration status: ${errorMessage}`, 'error');
-        if (isMounted) {
-          setHasCustomConfig(false);
-        }
-      }
-    };
-
-    fetchConfigStatus();
-
-    return () => {
-      isMounted = false;
-    };
   }, []);
 
   const normalizedPrompts = React.useMemo(() => normalizePrompts(prompts), [prompts]);
@@ -183,7 +211,6 @@ const EvaluateTestSuiteCreator = () => {
     setResetKey((k) => k + 1);
     setResetDialogOpen(false);
   };
-
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
@@ -241,7 +268,19 @@ const EvaluateTestSuiteCreator = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {!hasCustomConfig && <ConfigureEnvButton />}
+                <ConfigureEnvButton />
+                <Button variant="outline" onClick={() => setIsHistoryOpen(true)}>
+                  <History className="size-4 mr-2" />
+                  History
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={handleOpenSaveDialog}
+                  aria-label="Save evaluation"
+                >
+                  <Save className="size-4 mr-2" />
+                  Save
+                </Button>
                 <Button variant="outline" onClick={() => fileInputRef.current?.click()}>
                   <Upload className="size-4 mr-2" />
                   Upload YAML
@@ -616,6 +655,7 @@ const EvaluateTestSuiteCreator = () => {
                       delay={config.evaluateOptions?.delay}
                       maxConcurrency={config.evaluateOptions?.maxConcurrency}
                       isReadyToRun={isReadyToRun}
+                      onRunComplete={handleRecordRun}
                       onChange={(options) => {
                         const { description: newDesc, ...evalOptions } = options;
                         updateConfig({
@@ -649,7 +689,7 @@ const EvaluateTestSuiteCreator = () => {
             <DialogTitle>Reset evaluation setup?</DialogTitle>
             <DialogDescription>
               This clears providers, prompts, test cases, and run options. This action cannot be
-              undone.
+              undone. Use History to reopen a previously saved evaluation.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -662,6 +702,56 @@ const EvaluateTestSuiteCreator = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Save Evaluation Dialog */}
+      <Dialog open={isSaveDialogOpen} onOpenChange={setIsSaveDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{savedEvaluationId ? 'Update evaluation' : 'Save evaluation'}</DialogTitle>
+            <DialogDescription>
+              {savedEvaluationId
+                ? 'Save the current setup to the loaded evaluation, overwriting the previous version.'
+                : 'Save the current setup as a new evaluation. You can reopen it from History.'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="evaluation-name">Evaluation name</Label>
+            <Input
+              id="evaluation-name"
+              value={saveName}
+              placeholder="e.g. Customer support tone check"
+              onChange={(e) => setSaveName(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsSaveDialogOpen(false)}>
+              Cancel
+            </Button>
+            {savedEvaluationId && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setSaveName('');
+                  setSavedEvaluationId(undefined);
+                }}
+              >
+                Save as new
+              </Button>
+            )}
+            <Button onClick={handleSaveEvaluation}>Save</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Evaluation History Dialog */}
+      <EvalHistoryDialog
+        open={isHistoryOpen}
+        onClose={() => setIsHistoryOpen(false)}
+        currentId={savedEvaluationId}
+        onLoad={handleLoadEvaluation}
+        onDelete={handleDeleteEvaluation}
+        onNew={handleStartNewEvaluation}
+      />
     </PageContainer>
   );
 };

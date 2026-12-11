@@ -302,8 +302,45 @@ describe('getGradingProvider', () => {
           },
         },
         basePath: undefined,
+        env: undefined,
       });
       expect(result).toBe(azureProvider);
+    });
+
+    it('threads cliState.env into direct-object providers so apiKeyEnvar resolves (no OpenAI key required)', async () => {
+      const amdProvider = createMockProvider({ id: 'openai:chat:amd/DeepSeek-V4-Flash' });
+
+      (cliState as any).config = {
+        env: { AMD_API_KEY: 'amd-secret' },
+        defaultTest: {
+          options: {
+            provider: {
+              id: 'openai:chat:amd/DeepSeek-V4-Flash',
+              config: {
+                apiBaseUrl: 'https://developer.amd.com.cn/radeon/api/v1',
+                apiKeyEnvar: 'AMD_API_KEY',
+              },
+            },
+          },
+        },
+      };
+
+      vi.mocked(loadApiProvider).mockResolvedValue(amdProvider);
+
+      const result = await getGradingProvider('text', undefined, null);
+
+      expect(loadApiProvider).toHaveBeenCalledWith('openai:chat:amd/DeepSeek-V4-Flash', {
+        options: {
+          id: 'openai:chat:amd/DeepSeek-V4-Flash',
+          config: {
+            apiBaseUrl: 'https://developer.amd.com.cn/radeon/api/v1',
+            apiKeyEnvar: 'AMD_API_KEY',
+          },
+        },
+        basePath: undefined,
+        env: { AMD_API_KEY: 'amd-secret' },
+      });
+      expect(result).toBe(amdProvider);
     });
   });
 

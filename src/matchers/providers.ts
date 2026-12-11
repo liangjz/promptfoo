@@ -227,9 +227,13 @@ export async function getGradingProvider(
         finalProvider = await getGradingProvider(type, typeValue, defaultProvider);
       }
     } else if ('id' in provider && typeof provider.id === 'string' && provider.id) {
+      // Direct provider object (e.g. defaultTest.options.provider). Thread the eval's
+      // env through so env-based credentials like `apiKeyEnvar` resolve here, matching
+      // the string and typed-map branches above.
       finalProvider = await loadApiProvider(provider.id, {
         options: provider,
         basePath: cliState.basePath,
+        env: cliState.env,
       });
     } else {
       throw new Error(

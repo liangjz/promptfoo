@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { Alert, AlertContent, AlertDescription, AlertTitle } from '@app/components/ui/alert';
+import { Badge } from '@app/components/ui/badge';
 import { Button } from '@app/components/ui/button';
 import {
   Dialog,
@@ -92,6 +93,35 @@ const TestCasesSection = ({ varsList, onOpenYamlEditor }: TestCasesSectionProps)
   const [deleteDialogOpen, setDeleteDialogOpen] = React.useState(false);
   const [testCaseToDelete, setTestCaseToDelete] = React.useState<number | null>(null);
   const { showToast } = useToast();
+
+  // Grouping: 'none' renders the flat table; otherwise group rows by the chosen
+  // variable so multi-case runs can be browsed in buckets (e.g. by "category").
+  const [groupByVar, setGroupByVar] = React.useState<string>('none');
+
+  const groupableVars = React.useMemo(() => {
+    const seen = new Set<string>();
+    for (const tc of testCases) {
+      for (const key of Object.keys(tc.vars || {})) {
+        seen.add(key);
+      }
+    }
+    return Array.from(seen);
+  }, [testCases]);
+
+  const groupedTestCases = React.useMemo(() => {
+    if (groupByVar === 'none') {
+      return null;
+    }
+    const groups = new Map<string, number[]>();
+    testCases.forEach((tc, index) => {
+      const raw = tc.vars?.[groupByVar];
+      const key = raw === undefined || raw === null || raw === '' ? '(unset)' : String(raw);
+      const bucket = groups.get(key) ?? [];
+      bucket.push(index);
+      groups.set(key, bucket);
+    });
+    return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [testCases, groupByVar]);
 
   const handleAddTestCase = (testCase: TestCase, shouldClose: boolean) => {
     if (editingTestCaseIndex === null) {
@@ -271,7 +301,29 @@ const TestCasesSection = ({ varsList, onOpenYamlEditor }: TestCasesSectionProps)
 
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h3 className="text-xl font-semibold">Test Cases</h3>
+        <div className="flex flex-col gap-1">
+          <h3 className="text-xl font-semibold">Test Cases</h3>
+          {canEditInlineTests && groupableVars.length > 0 && (
+            <div className="flex items-center gap-2 text-sm">
+              <label htmlFor="test-group-by" className="text-muted-foreground">
+                Group by
+              </label>
+              <select
+                id="test-group-by"
+                className="rounded-md border bg-background px-2 py-1 text-sm"
+                value={groupByVar}
+                onChange={(e) => setGroupByVar(e.target.value)}
+              >
+                <option value="none">No grouping</option>
+                {groupableVars.map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           {canEditInlineTests && (
             <>
@@ -334,158 +386,209 @@ const TestCasesSection = ({ varsList, onOpenYamlEditor }: TestCasesSectionProps)
         </div>
       </div>
 
-      {/* Test Cases Table */}
-      <div className="overflow-x-auto rounded-lg border border-border">
-        <table className="w-full min-w-[640px]">
-          <thead className="bg-muted/50">
-            <tr className="border-b border-border">
-              <th className="px-4 py-3 text-left text-sm font-semibold">Description</th>
-              <th className="px-4 py-3 text-left text-sm font-semibold">Assertions</th>
-              <th className="px-4 py-3 text-left text-sm font-semibold">Variables</th>
-              <th className="w-[120px] px-4 py-3 text-right text-sm font-semibold">
-                <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {canEditInlineTests ? (
-              testCases.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="p-8 text-center text-muted-foreground">
-                    No test cases added yet.
-                  </td>
-                </tr>
-              ) : (
-                testCases.map((testCase, index) => {
-                  const testCaseVars = Object.keys(testCase.vars || {});
-                  const missingVars = varsList.filter((v) => !testCaseVars.includes(v));
-                  const hasMissingVars = varsList.length > 0 && missingVars.length > 0;
-
-                  return (
-                    <tr
-                      key={index}
-                      onClick={() => {
-                        setEditingTestCaseIndex(index);
-                        setTestCaseDialogOpen(true);
-                      }}
-                      className={cn(
-                        'border-b border-border cursor-pointer',
-                        'hover:bg-muted/50 transition-colors',
-                        hasMissingVars && 'bg-amber-50/50 dark:bg-amber-950/20',
-                      )}
-                    >
-                      <td className="px-4 py-3 text-sm">
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setEditingTestCaseIndex(index);
-                            setTestCaseDialogOpen(true);
-                          }}
-                          aria-label={`Open test case ${index + 1} for editing`}
-                          className="flex w-full items-center gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          {hasMissingVars && (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <AlertTriangleIcon className="size-4 text-amber-500 shrink-0" />
-                              </TooltipTrigger>
-                              <TooltipContent>
-                                Missing variables: {missingVars.join(', ')}
-                              </TooltipContent>
-                            </Tooltip>
-                          )}
-                          {hasMissingVars && (
-                            <span className="sr-only">
-                              Missing variables: {missingVars.join(', ')}.
-                            </span>
-                          )}
+      {/* Grouped view */}
+      {groupedTestCases && canEditInlineTests && (
+        <div className="space-y-4">
+          {groupedTestCases.map(([groupValue, indices]) => (
+            <div key={groupValue} className="rounded-lg border border-border">
+              <div className="flex items-center justify-between border-b border-border bg-muted/50 px-4 py-2">
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="font-mono text-xs text-muted-foreground">{groupByVar}=</span>
+                  <span className="font-semibold">{groupValue}</span>
+                </div>
+                <Badge variant="secondary" className="text-xs">
+                  {indices.length}
+                </Badge>
+              </div>
+              <table className="w-full">
+                <tbody>
+                  {indices.map((index) => {
+                    const testCase = testCases[index];
+                    return (
+                      <tr
+                        key={index}
+                        onClick={() => {
+                          setEditingTestCaseIndex(index);
+                          setTestCaseDialogOpen(true);
+                        }}
+                        className="cursor-pointer border-b border-border last:border-0 transition-colors hover:bg-muted/50"
+                      >
+                        <td className="px-4 py-2 text-sm">
                           {testCase.description || (
-                            <span className="text-muted-foreground italic">
+                            <span className="italic text-muted-foreground">
                               Test Case #{index + 1}
                             </span>
                           )}
-                        </button>
-                      </td>
-                      <td className="px-4 py-3 text-sm text-muted-foreground">
-                        {testCase.assert?.length ? (
-                          `${testCase.assert.length} assertion${testCase.assert.length === 1 ? '' : 's'}`
-                        ) : (
-                          <span className="text-muted-foreground/60">—</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-muted-foreground font-mono text-xs">
-                        {Object.keys(testCase.vars || {}).length > 0 ? (
-                          Object.entries(testCase.vars || {})
-                            .map(([k, v]) => `${k}=${v}`)
-                            .join(', ')
-                        ) : (
-                          <span className="font-sans text-muted-foreground/60">—</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setEditingTestCaseIndex(index);
-                                  setTestCaseDialogOpen(true);
-                                }}
-                                aria-label={`Edit test case ${index + 1}`}
-                              >
-                                <EditIcon className="size-4" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Edit</TooltipContent>
-                          </Tooltip>
+                        </td>
+                        <td className="px-4 py-2 text-right text-xs text-muted-foreground">
+                          {testCase.assert?.length
+                            ? `${testCase.assert.length} assertion${testCase.assert.length === 1 ? '' : 's'}`
+                            : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ))}
+        </div>
+      )}
 
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={(event) => handleDuplicateTestCase(event, index)}
-                                aria-label={`Duplicate test case ${index + 1}`}
-                              >
-                                <ContentCopyIcon className="size-4" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Duplicate</TooltipContent>
-                          </Tooltip>
-
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={(event) => handleRemoveTestCase(event, index)}
-                                aria-label={`Delete test case ${index + 1}`}
-                              >
-                                <DeleteIcon className="size-4" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Delete</TooltipContent>
-                          </Tooltip>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )
-            ) : (
-              <tr>
-                <td colSpan={4} className="p-8 text-center text-muted-foreground">
-                  Test entries from YAML are not editable in the UI editor.
-                </td>
+      {/* Test Cases Table */}
+      {!groupedTestCases && (
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <table className="w-full min-w-[640px]">
+            <thead className="bg-muted/50">
+              <tr className="border-b border-border">
+                <th className="px-4 py-3 text-left text-sm font-semibold">Description</th>
+                <th className="px-4 py-3 text-left text-sm font-semibold">Assertions</th>
+                <th className="px-4 py-3 text-left text-sm font-semibold">Variables</th>
+                <th className="w-[120px] px-4 py-3 text-right text-sm font-semibold">
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {canEditInlineTests ? (
+                testCases.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="p-8 text-center text-muted-foreground">
+                      No test cases added yet.
+                    </td>
+                  </tr>
+                ) : (
+                  testCases.map((testCase, index) => {
+                    const testCaseVars = Object.keys(testCase.vars || {});
+                    const missingVars = varsList.filter((v) => !testCaseVars.includes(v));
+                    const hasMissingVars = varsList.length > 0 && missingVars.length > 0;
+
+                    return (
+                      <tr
+                        key={index}
+                        onClick={() => {
+                          setEditingTestCaseIndex(index);
+                          setTestCaseDialogOpen(true);
+                        }}
+                        className={cn(
+                          'border-b border-border cursor-pointer',
+                          'hover:bg-muted/50 transition-colors',
+                          hasMissingVars && 'bg-amber-50/50 dark:bg-amber-950/20',
+                        )}
+                      >
+                        <td className="px-4 py-3 text-sm">
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setEditingTestCaseIndex(index);
+                              setTestCaseDialogOpen(true);
+                            }}
+                            aria-label={`Open test case ${index + 1} for editing`}
+                            className="flex w-full items-center gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            {hasMissingVars && (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <AlertTriangleIcon className="size-4 text-amber-500 shrink-0" />
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  Missing variables: {missingVars.join(', ')}
+                                </TooltipContent>
+                              </Tooltip>
+                            )}
+                            {hasMissingVars && (
+                              <span className="sr-only">
+                                Missing variables: {missingVars.join(', ')}.
+                              </span>
+                            )}
+                            {testCase.description || (
+                              <span className="text-muted-foreground italic">
+                                Test Case #{index + 1}
+                              </span>
+                            )}
+                          </button>
+                        </td>
+                        <td className="px-4 py-3 text-sm text-muted-foreground">
+                          {testCase.assert?.length ? (
+                            `${testCase.assert.length} assertion${testCase.assert.length === 1 ? '' : 's'}`
+                          ) : (
+                            <span className="text-muted-foreground/60">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-muted-foreground font-mono text-xs">
+                          {Object.keys(testCase.vars || {}).length > 0 ? (
+                            Object.entries(testCase.vars || {})
+                              .map(([k, v]) => `${k}=${v}`)
+                              .join(', ')
+                          ) : (
+                            <span className="font-sans text-muted-foreground/60">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setEditingTestCaseIndex(index);
+                                    setTestCaseDialogOpen(true);
+                                  }}
+                                  aria-label={`Edit test case ${index + 1}`}
+                                >
+                                  <EditIcon className="size-4" />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>Edit</TooltipContent>
+                            </Tooltip>
+
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={(event) => handleDuplicateTestCase(event, index)}
+                                  aria-label={`Duplicate test case ${index + 1}`}
+                                >
+                                  <ContentCopyIcon className="size-4" />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>Duplicate</TooltipContent>
+                            </Tooltip>
+
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={(event) => handleRemoveTestCase(event, index)}
+                                  aria-label={`Delete test case ${index + 1}`}
+                                >
+                                  <DeleteIcon className="size-4" />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>Delete</TooltipContent>
+                            </Tooltip>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )
+              ) : (
+                <tr>
+                  <td colSpan={4} className="p-8 text-center text-muted-foreground">
+                    Test entries from YAML are not editable in the UI editor.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {/* Test Case Dialog */}
       {canEditInlineTests && (

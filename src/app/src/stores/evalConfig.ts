@@ -14,12 +14,16 @@ import type { EvaluateTestSuiteWithEvaluateOptions, UnifiedConfig } from '../../
 
 export interface EvalConfigState {
   config: Partial<UnifiedConfig>;
+  /** Identifier of the saved evaluation this working config is bound to, if any. */
+  savedEvaluationId?: string;
   /** Replace the entire config */
   setConfig: (config: Partial<UnifiedConfig>) => void;
   /** Merge updates into the existing config */
   updateConfig: (updates: Partial<UnifiedConfig>) => void;
   /** Reset config to defaults */
   reset: () => void;
+  /** Bind the working config to a saved evaluation id (or clear it). */
+  setSavedEvaluationId: (id: string | undefined) => void;
   /** Get the test suite in the expected format */
   getTestSuite: () => EvaluateTestSuiteWithEvaluateOptions;
 }
@@ -1318,6 +1322,7 @@ export const useStore = create<EvalConfigState>()(
   persist(
     (set, get) => ({
       config: { ...DEFAULT_CONFIG },
+      savedEvaluationId: undefined,
 
       setConfig: (config) => set({ config: normalizeLocalConfig(config) }),
 
@@ -1326,7 +1331,9 @@ export const useStore = create<EvalConfigState>()(
           config: normalizeLocalConfig({ ...state.config, ...updates }),
         })),
 
-      reset: () => set({ config: { ...DEFAULT_CONFIG } }),
+      reset: () => set({ config: { ...DEFAULT_CONFIG }, savedEvaluationId: undefined }),
+
+      setSavedEvaluationId: (id) => set({ savedEvaluationId: id }),
 
       getTestSuite: () => {
         const { config } = get();
@@ -1353,6 +1360,7 @@ export const useStore = create<EvalConfigState>()(
       skipHydration: true,
       partialize: (state) => ({
         config: normalizeLocalConfig(omitPersistedSensitiveValues(state.config)),
+        savedEvaluationId: state.savedEvaluationId,
       }),
       merge: (persistedState, currentState) => {
         const persistedConfig = (persistedState as Partial<EvalConfigState> | undefined)?.config;

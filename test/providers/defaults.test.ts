@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import cliState from '../../src/cliState';
 import { AzureChatCompletionProvider } from '../../src/providers/azure/chat';
 import { AzureEmbeddingProvider } from '../../src/providers/azure/embedding';
 import { AzureModerationProvider } from '../../src/providers/azure/moderation';
@@ -658,6 +659,71 @@ describe('Provider override tests', () => {
       expect(providers.synthesizeProvider).toBeInstanceOf(AIStudioChatProvider);
       expect(providers.gradingProvider).not.toBe(MistralGradingProvider);
       expect(providers.gradingJsonProvider).not.toBe(MistralGradingJsonProvider);
+    });
+  });
+
+  describe('configured OpenAI-compatible provider fallback', () => {
+    const originalSelected = (cliState as any).selectedProviderConfigs;
+
+    afterEach(() => {
+      (cliState as any).selectedProviderConfigs = originalSelected;
+    });
+
+    it('grades with the eval-configured OpenAI-compatible provider instead of OpenAI when only its key is set', async () => {
+      (cliState as any).selectedProviderConfigs = [
+        {
+          id: 'openai:chat:amd/DeepSeek-V4-Flash',
+          config: {
+            apiBaseUrl: 'https://developer.amd.com.cn/radeon/api/v1',
+            apiKeyEnvar: 'AMD_API_KEY',
+          },
+        },
+      ];
+
+      const providers = await getDefaultProviders({ AMD_API_KEY: 'amd-secret' } as EnvOverrides);
+
+      expect(providers.gradingProvider.id()).toBe('openai:chat:amd/DeepSeek-V4-Flash');
+      expect(providers.llmRubricProvider?.id()).toBe('openai:chat:amd/DeepSeek-V4-Flash');
+      expect(providers.gradingJsonProvider.id()).toBe('openai:chat:amd/DeepSeek-V4-Flash');
+      expect(providers.gradingProvider).not.toBe(OpenAiGradingProvider);
+    });
+
+    it('still defaults to OpenAI when nothing is configured', async () => {
+      (cliState as any).selectedProviderConfigs = undefined;
+
+      const providers = await getDefaultProviders({} as EnvOverrides);
+
+      expect(providers.gradingProvider.id()).toBe(OpenAiGradingProvider.id());
+      expect(providers.llmRubricProvider).toBeUndefined();
+    });
+
+    it('does not pick a configured provider whose key is missing', async () => {
+      (cliState as any).selectedProviderConfigs = [
+        {
+          id: 'openai:chat:amd/DeepSeek-V4-Flash',
+          config: { apiKeyEnvar: 'AMD_API_KEY' },
+        },
+      ];
+
+      const providers = await getDefaultProviders({} as EnvOverrides);
+
+      expect(providers.gradingProvider.id()).toBe(OpenAiGradingProvider.id());
+    });
+
+    it('does not override an explicit OpenAI key with a configured provider', async () => {
+      (cliState as any).selectedProviderConfigs = [
+        {
+          id: 'openai:chat:amd/DeepSeek-V4-Flash',
+          config: { apiKeyEnvar: 'AMD_API_KEY' },
+        },
+      ];
+
+      const providers = await getDefaultProviders({
+        OPENAI_API_KEY: 'sk-openai',
+        AMD_API_KEY: 'amd-secret',
+      } as EnvOverrides);
+
+      expect(providers.gradingProvider.id()).toBe(OpenAiGradingProvider.id());
     });
   });
 });

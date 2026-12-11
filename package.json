@@ -216,7 +216,7 @@
     "@types/ws": "^8.18.1",
     "@vitest/coverage-v8": "^5.1.2",
     "block-no-verify": "^1.4.6",
-    "concurrently": "^10.0.0",
+    "concurrently": "^10.1.0",
     "drizzle-kit": "^0.31.11",
     "express-rate-limit": "^8.2.2",
     "husky": "^9.1.7",
@@ -238,12 +238,12 @@
     "yaml": "^2.9.0"
   },
   "optionalDependencies": {
-    "@aws/bedrock-token-generator": "^1.1.0",
     "@aws-sdk/client-bedrock-agent-runtime": "^3.1045.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1045.0",
     "@aws-sdk/client-s3": "^3.1003.0",
     "@aws-sdk/client-sagemaker-runtime": "^3.1045.0",
     "@aws-sdk/credential-provider-sso": "^3.972.16",
+    "@aws/bedrock-token-generator": "^1.1.0",
     "@azure-rest/core-client": "^2.9.0",
     "@azure/identity": "^4.14.1",
     "@azure/msal-node": "^7.1.0",

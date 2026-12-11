@@ -103,15 +103,35 @@ describe('findStaticDir', () => {
     );
   });
 
-  it('prefers standard path over parent path when both exist', () => {
+  it('prefers built app over source app when running from source and a build exists', () => {
+    // dev/tsx: getDirectory returns 'src', source app at 'src/app', built copy at 'dist/src/app'
     vi.mocked(getDirectory).mockReturnValue('/project/src');
-    // Both paths have index.html
-    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const builtApp = path.resolve('/project/src', '..', 'dist', 'src', 'app');
+    vi.mocked(fs.existsSync).mockImplementation((filePath: PathLike) => {
+      const pathStr = String(filePath);
+      // Source app index and built app index both exist
+      return (
+        pathStr === path.join('/project/src', 'app', 'index.html') ||
+        pathStr === path.join(builtApp, 'index.html')
+      );
+    });
 
     const result = findStaticDir();
 
-    // Should return standard path (first check wins)
+    // Should prefer the built app over the unbuilt source dir
+    expect(result).toBe(builtApp);
+    expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining('preferring built app'));
+  });
+
+  it('serves source app when running from source but no build exists', () => {
+    // dev/tsx without a prior build: only the source app dir has an index.html
+    vi.mocked(getDirectory).mockReturnValue('/project/src');
+    vi.mocked(fs.existsSync).mockImplementation((filePath: PathLike) => {
+      return String(filePath) === path.join('/project/src', 'app', 'index.html');
+    });
+
+    const result = findStaticDir();
+
     expect(result).toBe(path.join('/project/src', 'app'));
-    expect(logger.debug).not.toHaveBeenCalled();
   });
 });

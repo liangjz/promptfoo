@@ -1,3 +1,4 @@
+import cliState from '../cliState';
 import { getEnvString } from '../envars';
 import logger from '../logger';
 import { getAnthropicProviders } from './anthropic/defaults';
@@ -8,6 +9,7 @@ import { resolveProviderApiKey } from './credentials';
 import { AIStudioEmbeddingProvider, getGoogleAiStudioProviders } from './google/ai.studio';
 import { hasGoogleDefaultCredentials } from './google/util';
 import { getGoogleVertexEmbeddingProvider, getGoogleVertexProviders } from './google/vertex';
+import { loadApiProvider } from './index';
 import { MistralEmbeddingProvider as MistralEmbeddingApiProvider } from './mistral';
 import { getMistralProviders } from './mistral/defaults';
 import { getCodexDefaultProviders, hasCodexDefaultCredentials } from './openai/codexDefaults';
@@ -17,6 +19,7 @@ import { getXAIProviders } from './xai/defaults';
 
 import type { EnvOverrides } from '../types/env';
 import type { ApiProvider, DefaultProviders } from '../types/index';
+import type { ProviderOptions } from '../types/providers';
 
 const COMPLETION_PROVIDERS: (keyof DefaultProviders)[] = [
   'gradingJsonProvider',
@@ -137,7 +140,64 @@ export async function setDefaultEmbeddingProviders(provider: ApiProvider) {
   defaultEmbeddingProvider = provider;
 }
 
+/**
+ * When the user has no recognized first-class provider key (OpenAI/Anthropic/Azure/...)
+ * but HAS configured their own OpenAI-compatible provider in the eval (e.g. a DeepSeek,
+ * Qwen or AMD endpoint through the Web UI's Provider Settings), return that provider so
+ * model-graded assertions grade with the user's model instead of defaulting to OpenAI and
+ * failing with "API key is not set".
+ */
+async function getConfiguredCompatibleGradingProvider(
+  env?: EnvOverrides,
+): Promise<ApiProvider | null> {
+  const configured = cliState.selectedProviderConfigs ?? cliState.config?.providers;
+  if (!Array.isArray(configured)) {
+    return null;
+  }
+
+  for (const candidate of configured) {
+    const options =
+      typeof candidate === 'string'
+        ? { id: candidate }
+        : candidate && typeof candidate === 'object' && typeof candidate.id === 'string'
+          ? (candidate as ProviderOptions)
+          : null;
+    const id = options?.id;
+    // Only OpenAI-compatible chat providers can act as a drop-in text grader.
+    if (!id || !(id === 'openai' || id.startsWith('openai:'))) {
+      continue;
+    }
+    // Skip the eval's own HTTP/script targets and anything without a resolvable key.
+    const config = (options as { config?: { apiKey?: string; apiKeyEnvar?: string } })?.config;
+    const hasKey = Boolean(
+      resolveProviderApiKey(config, env, ['OPENAI_API_KEY']) ??
+        resolveProviderApiKey(config, env, []),
+    );
+    if (!hasKey) {
+      continue;
+    }
+    try {
+      return await loadApiProvider(id, {
+        options: options as ProviderOptions,
+        basePath: cliState.basePath,
+        env,
+      });
+    } catch (err) {
+      logger.debug(
+        `[Grading] Could not load configured provider '${id}' as default grader: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+  return null;
+}
+
 export async function getDefaultProviders(env?: EnvOverrides): Promise<DefaultProviders> {
+  // Graders call this without an explicit env; honor the active eval's env so a key
+  // configured on the evaluation (e.g. AMD_API_KEY) is detected instead of silently
+  // falling back to an unset OpenAI default.
+  env = env ?? cliState.env;
   const {
     preferAnthropic,
     preferAzure,
@@ -225,17 +285,40 @@ export async function getDefaultProviders(env?: EnvOverrides): Promise<DefaultPr
       ...getCodexDefaultProviders(env),
     };
   } else {
-    logger.debug('Using OpenAI default providers');
+    // Before defaulting every grader to OpenAI, prefer the user's own configured
+    // OpenAI-compatible provider (e.g. DeepSeek/Qwen/AMD added via Provider Settings).
+    // This only kicks in when no first-class vendor key exists, so it never overrides
+    // an explicit OpenAI/Anthropic/Azure/etc. selection above.
+    const hasOpenAiCredentials = Boolean(resolveProviderApiKey(undefined, env, ['OPENAI_API_KEY']));
+    const configuredGrader = hasOpenAiCredentials
+      ? null
+      : await getConfiguredCompatibleGradingProvider(env);
+    if (configuredGrader) {
+      logger.debug(
+        `Using configured OpenAI-compatible provider as default grading provider: ${configuredGrader.id()}`,
+      );
+      providers = {
+        embeddingProvider: openAiProviders.embeddingProvider,
+        gradingJsonProvider: configuredGrader,
+        gradingProvider: configuredGrader,
+        llmRubricProvider: configuredGrader,
+        moderationProvider: openAiProviders.moderationProvider,
+        suggestionsProvider: configuredGrader,
+        synthesizeProvider: configuredGrader,
+      };
+    } else {
+      logger.debug('Using OpenAI default providers');
 
-    providers = {
-      embeddingProvider: openAiProviders.embeddingProvider,
-      gradingJsonProvider: openAiProviders.gradingJsonProvider,
-      gradingProvider: openAiProviders.gradingProvider,
-      moderationProvider: openAiProviders.moderationProvider,
-      suggestionsProvider: openAiProviders.suggestionsProvider,
-      synthesizeProvider: openAiProviders.gradingJsonProvider,
-      webSearchProvider: openAiProviders.webSearchProvider,
-    };
+      providers = {
+        embeddingProvider: openAiProviders.embeddingProvider,
+        gradingJsonProvider: openAiProviders.gradingJsonProvider,
+        gradingProvider: openAiProviders.gradingProvider,
+        moderationProvider: openAiProviders.moderationProvider,
+        suggestionsProvider: openAiProviders.suggestionsProvider,
+        synthesizeProvider: openAiProviders.gradingJsonProvider,
+        webSearchProvider: openAiProviders.webSearchProvider,
+      };
+    }
   }
 
   // If Azure Content Safety endpoint is available, use it for moderation

@@ -53,8 +53,10 @@ import type { Request, Response } from 'express';
 
 import type { Prompt, TestCase, TestSuite } from '../types/index';
 
-// JavaScript file extensions that need proper MIME type
-const JS_EXTENSIONS = new Set(['.js', '.mjs', '.cjs']);
+// JavaScript/module file extensions that must be served with a JS MIME type.
+// Includes .ts/.tsx because when the server runs from source (tsx) it may
+// serve the dev-mode app directory, whose entry <script> points at /src/main.tsx.
+const JS_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx']);
 
 // Express middleware limits
 const REQUEST_SIZE_LIMIT = '100mb';
@@ -94,13 +96,29 @@ export function handleServerError(
  * When running in development (tsx), getDirectory() returns src/ and the app is at src/app/.
  * When bundled into dist/src/server/index.js, getDirectory() returns dist/src/server/
  * but the app is at dist/src/app/, so we need to check the parent directory.
+ *
+ * One subtlety: when running from source (tsx) the standard path resolves to the *source*
+ * app directory (src/app), whose index.html references the unbuilt /src/main.tsx entry. The
+ * server cannot execute/serve TS modules, so serving that directory yields a blank page (the
+ * browser refuses the .tsx module over a non-JS MIME type). If a built copy exists at
+ * dist/src/app we prefer it instead.
  */
 export function findStaticDir(): string {
   const baseDir = getDirectory();
 
-  // Try the standard location first (works in development)
+  // Try the standard location first (works when running the bundled build)
   const standardPath = path.join(baseDir, 'app');
   if (fs.existsSync(path.join(standardPath, 'index.html'))) {
+    // Guard against serving the unbuilt source dir: if we resolved to a source dir
+    // (sibling "dist/src/app" exists) and that built copy is present, use the build.
+    const builtFromSource = path.resolve(baseDir, '..', 'dist', 'src', 'app');
+    if (
+      builtFromSource !== standardPath &&
+      fs.existsSync(path.join(builtFromSource, 'index.html'))
+    ) {
+      logger.debug(`Resolved source app dir; preferring built app at ${builtFromSource}`);
+      return builtFromSource;
+    }
     return standardPath;
   }
 

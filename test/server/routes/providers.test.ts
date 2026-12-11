@@ -708,4 +708,92 @@ describe('Providers Routes', () => {
       expect(response.status).toBe(400);
     });
   });
+
+  describe('POST /providers/models', () => {
+    it('should discover and sort model ids from an OpenAI-compatible /models endpoint', async () => {
+      mockedFetchWithProxy.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: [{ id: 'qwen-plus' }, { id: 'qwen-max' }, { notAnId: true }],
+        }),
+      } as any);
+
+      const response = await api
+        .post('/api/providers/models')
+        .send({ baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKey: 'sk-test' });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ success: true, models: ['qwen-max', 'qwen-plus'] });
+      expect(mockedFetchWithProxy).toHaveBeenCalledWith(
+        'https://dashscope.aliyuncs.com/compatible-mode/v1/models',
+        expect.objectContaining({
+          method: 'GET',
+          headers: expect.objectContaining({ Authorization: 'Bearer sk-test' }),
+        }),
+      );
+    });
+
+    it('should append /models when base URL already ends in a version segment', async () => {
+      mockedFetchWithProxy.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ data: [{ id: 'deepseek-chat' }] }),
+      } as any);
+
+      const response = await api
+        .post('/api/providers/models')
+        .send({ baseUrl: 'https://api.deepseek.com/v1/' });
+
+      expect(response.status).toBe(200);
+      expect(mockedFetchWithProxy).toHaveBeenCalledWith(
+        'https://api.deepseek.com/v1/models',
+        expect.any(Object),
+      );
+      // No api key provided -> no Authorization header
+      expect(mockedFetchWithProxy.mock.calls[0][1]).not.toHaveProperty('headers.Authorization');
+    });
+
+    it('should return success:false with the server error body when upstream is not ok', async () => {
+      mockedFetchWithProxy.mockResolvedValue({
+        ok: false,
+        status: 404,
+        text: async () => 'Model amd/DeepSeek-V4-Flash is not available',
+      } as any);
+
+      const response = await api
+        .post('/api/providers/models')
+        .send({ baseUrl: 'https://developer.amd.com.cn/radeon/api/v1' });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual(
+        expect.objectContaining({
+          success: false,
+          models: [],
+          error: 'Model amd/DeepSeek-V4-Flash is not available',
+          status: 404,
+        }),
+      );
+    });
+
+    it('should return success:false when the request throws', async () => {
+      mockedFetchWithProxy.mockRejectedValue(new Error('ECONNREFUSED'));
+
+      const response = await api
+        .post('/api/providers/models')
+        .send({ baseUrl: 'https://unreachable.example.com/v1' });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual(
+        expect.objectContaining({ success: false, models: [], error: 'ECONNREFUSED' }),
+      );
+    });
+
+    it('should return 400 when baseUrl is missing', async () => {
+      const response = await api.post('/api/providers/models').send({});
+
+      expect(response.status).toBe(400);
+      expect(response.body).toHaveProperty('error');
+    });
+  });
 });

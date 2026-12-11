@@ -179,6 +179,28 @@ export const HttpGeneratorResponseSchema = JsonObjectSchema;
 
 export type HttpGeneratorRequest = z.infer<typeof HttpGeneratorRequestSchema>;
 
+// POST /api/providers/models
+
+/** Request body for discovering available model ids from an OpenAI-compatible endpoint. */
+export const ListModelsRequestSchema = z.object({
+  baseUrl: z.string().min(1),
+  apiKey: z.string().optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+});
+
+export const ListModelsResponseSchema = z.object({
+  success: z.boolean(),
+  /** Model ids discovered from the /models endpoint, sorted. */
+  models: z.array(z.string()).default([]),
+  /** Raw error from the endpoint when discovery fails. */
+  error: z.string().optional(),
+  /** HTTP status code when the request returned one. */
+  status: z.number().optional(),
+});
+
+export type ListModelsRequest = z.infer<typeof ListModelsRequestSchema>;
+export type ListModelsResponse = z.infer<typeof ListModelsResponseSchema>;
+
 // POST /api/providers/test-session
 
 /** Request body for testing multi-turn session functionality. */
@@ -226,4 +248,5 @@ export const ProviderSchemas = {
     Response: TestResponseTransformResponseSchema,
   },
   TestSession: { Request: TestSessionRequestSchema, Response: TestSessionResponseSchema },
+  ListModels: { Request: ListModelsRequestSchema, Response: ListModelsResponseSchema },
 } as const;

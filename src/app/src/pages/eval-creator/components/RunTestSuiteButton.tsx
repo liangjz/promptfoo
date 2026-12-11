@@ -19,7 +19,11 @@ import type { CreateJobResponse, GetJobResponse } from '@promptfoo/types/api/eva
 
 const POLL_TIMEOUT_MS = 30_000;
 
-const RunTestSuiteButton = () => {
+interface RunTestSuiteButtonProps {
+  onRunComplete?: (evalId: string) => void;
+}
+
+const RunTestSuiteButton = ({ onRunComplete }: RunTestSuiteButtonProps = {}) => {
   const navigate = useNavigate();
   const location = useLocation();
   const { config } = useStore();
@@ -164,6 +168,7 @@ const RunTestSuiteButton = () => {
             clearPollInterval();
             setIsRunning(false);
             if (progressData.evalId) {
+              onRunComplete?.(progressData.evalId);
               navigate(EVAL_ROUTES.DETAIL(progressData.evalId));
             }
           } else if (progressData.status === 'error') {
